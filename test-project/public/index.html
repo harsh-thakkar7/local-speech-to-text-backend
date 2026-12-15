@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Canary 180M Flash — speech test</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">)))</div>
+    <div>
+      <h1>Speech test</h1>
+      <p class="sub">Canary 180M Flash · runs on this machine</p>
+    </div>
+  </div>
+  <div class="server" id="serverBox"><span class="dot" id="dot"></span><span id="serverText">checking…</span></div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <h2>Talk. Read the words.</h2>
+      <p>Record with the microphone, upload a file, or play the sample. Text, times and the error score appear here. No cloud, no key.</p>
+      <div class="chips">
+        <span class="chip" id="chipModel">model: —</span>
+        <span class="chip" id="chipLang">language: en (Canary)</span>
+        <span class="chip">en · de · es · fr</span>
+      </div>
+    </div>
+    <div class="hero-actions">
+      <button id="record" class="btn primary big">● Record</button>
+      <button id="stop" class="btn big" disabled>Stop</button>
+      <label class="btn file-btn">
+        <input type="file" id="file" accept="audio/*,video/*" hidden />
+        Upload a file
+      </label>
+      <button id="sample" class="btn linkish">Play sample clip (JFK)</button>
+    </div>
+    <div class="options">
+      <label>Model
+        <select id="model">
+          <option value="">Canary 180M Flash (default)</option>
+          <option value="canary-180m-flash">Canary 180M Flash</option>
+          <option value="small">Whisper small (compare)</option>
+          <option value="base">Whisper base (fast compare)</option>
+        </select>
+      </label>
+      <label>Language
+        <select id="language">
+          <option value="en">English</option>
+          <option value="de">German</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <div class="card-head"><h3>Transcript</h3>
+        <div class="mini"><button id="copy" class="mlink">Copy</button><button id="clear" class="mlink">Clear</button></div>
+      </div>
+      <div id="segments" class="segments"><p class="empty">Nothing yet. Press Record, upload a file, or use the sample.</p></div>
+      <p id="partial" class="partial"></p>
+      <p id="error" class="error"></p>
+    </div>
+
+    <div class="card side">
+      <h3>How it went</h3>
+      <dl class="metrics">
+        <div><dt>Audio length</dt><dd id="m-audio">—</dd></div>
+        <div><dt>Time to text</dt><dd id="m-time">—</dd></div>
+        <div><dt>Speed</dt><dd id="m-speed">—</dd></div>
+        <div><dt>Language</dt><dd id="m-language">—</dd></div>
+      </dl>
+      <h3 class="mt">Accuracy</h3>
+      <p class="hint">Paste the true words. The score updates as you type.</p>
+      <textarea id="reference" rows="3" placeholder="Paste the real words here…"></textarea>
+      <div class="wer" id="wer">Add a reference text and a transcript.</div>
+      <div class="bar"><span id="werBar"></span></div>
+    </div>
+  </section>
+
+  <section class="card batch">
+    <div class="card-head"><h3>Batch test (1000 clips)</h3><span class="mini" id="batchStatus">LibriSpeech test-clean · first 1000 clips · results in batch-test/results.json</span></div>
+    <p class="hint">Run <code>python scripts/run_batch_test.py --limit 1000</code> from the repo root. It sends the clips to this server and writes the word error rate per clip and in total.</p>
+    <div class="batch-stats" id="batchStats"><span>No batch run yet in this page. See batch-test/README.md.</span></div>
+  </section>
+</main>
+
+<footer><p id="baseUrl"></p></footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

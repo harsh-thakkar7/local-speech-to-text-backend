@@ -1,0 +1,11 @@
+{
+  "name": "voice-notes-stt-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Test UI for the local speech-to-text server: record speech, read text, score accuracy",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": { "node": ">=18" }
+}

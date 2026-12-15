@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Voice notes — STT test UI</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header>
+  <div>
+    <h1>Voice notes</h1>
+    <p class="tagline">Speak or pick a file. The text comes from your own STT server.</p>
+  </div>
+  <div class="server" id="server"><span class="dot" id="dot"></span><span id="serverText">checking server…</span></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Input</h2>
+
+    <label class="field">
+      <span>Model (downloaded on first use)</span>
+      <select id="model">
+        <option value="">Server default</option>
+        <option value="base">base — fastest, ~145 MB</option>
+        <option value="small">small — better, ~480 MB</option>
+        <option value="distil-large-v3">distil-large-v3 — most accurate English, ~1.5 GB</option>
+        <option value="large-v3-turbo">large-v3-turbo — accurate, multilingual, ~1.6 GB</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Language</span>
+      <select id="language">
+        <option value="">Detect automatically</option>
+        <option value="en">English</option>
+        <option value="de">German</option>
+        <option value="es">Spanish</option>
+        <option value="fr">French</option>
+        <option value="hi">Hindi</option>
+        <option value="ru">Russian</option>
+        <option value="ja">Japanese</option>
+      </select>
+    </label>
+
+    <div class="buttons">
+      <button id="record" class="primary">Record</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+
+    <div class="divider"><span>or</span></div>
+
+    <label class="file">
+      <input type="file" id="file" accept="audio/*,video/*" hidden />
+      <span>Choose an audio file</span>
+    </label>
+    <button id="sample" class="link">Use the sample clip (JFK, 9 s)</button>
+
+    <dl class="metrics">
+      <div><dt>Audio</dt><dd id="m-audio">—</dd></div>
+      <div><dt>Processing</dt><dd id="m-time">—</dd></div>
+      <div><dt>Speed</dt><dd id="m-speed">—</dd></div>
+      <div><dt>Language</dt><dd id="m-language">—</dd></div>
+    </dl>
+
+    <p class="hint" id="baseUrl"></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Transcript</h2>
+      <div class="small-actions">
+        <button id="copy" class="link">Copy</button>
+        <button id="clear" class="link">Clear</button>
+      </div>
+    </div>
+    <div id="segments" class="segments"><p class="empty">Nothing yet. Record, upload a file, or use the sample.</p></div>
+    <p id="partial" class="partial"></p>
+    <p id="error" class="error"></p>
+  </section>
+
+  <section class="card wide">
+    <h2>Accuracy check</h2>
+    <p class="hint">Paste the true text below. Word error rate updates as you type.</p>
+    <textarea id="reference" rows="3" placeholder="Paste the real words here…"></textarea>
+    <div class="wer" id="wer">Add a reference text and a transcript to see the word error rate.</div>
+  </section>
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

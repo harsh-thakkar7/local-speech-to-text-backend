@@ -1,0 +1,9 @@
+{
+  "name": "canary-speech-test",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Simple UI to test the Canary 180M Flash speech-to-text server",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=18" }
+}

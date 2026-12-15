@@ -1,0 +1,19 @@
+services:
+  stt:
+    build: .
+    image: local-stt:0.1.0
+    ports:
+      - "8000:8000"
+    environment:
+      STT_BACKEND: ${STT_BACKEND:-faster-whisper}
+      STT_MODEL: ${STT_MODEL:-small}
+      STT_DEVICE: cpu
+      STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-int8}
+      STT_LANGUAGE: ${STT_LANGUAGE:-}
+      STT_OFFLINE: ${STT_OFFLINE:-0}
+    volumes:
+      - stt-models:/models
+    restart: unless-stopped
+
+volumes:
+  stt-models:

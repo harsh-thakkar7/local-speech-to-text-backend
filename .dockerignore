@@ -1,0 +1,8 @@
+.venv
+models
+node_modules
+.pytest_cache
+__pycache__
+tests
+clients
+.git

@@ -1,0 +1,17 @@
+{
+  "name": "local-stt-client",
+  "version": "0.1.0",
+  "description": "Tiny client for a self-hosted, OpenAI-compatible speech-to-text server",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

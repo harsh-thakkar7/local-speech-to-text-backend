@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Local speech-to-text</title>
+<style>
+  :root { color-scheme: dark; --bg:#0e1116; --panel:#161b22; --line:#2a313c; --text:#e6edf3; --muted:#8b949e; --accent:#3fb950; --error:#f85149; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display:flex; justify-content:center; padding:40px 20px; }
+  main { width:100%; max-width:760px; }
+  h1 { font-size:22px; margin:0 0 4px; letter-spacing:-.01em; }
+  p.sub { color:var(--muted); margin:0 0 24px; font-size:14px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:10px 18px; cursor:pointer; background:var(--accent); color:#0b1b0b; }
+  button.secondary { background:#30363d; color:var(--text); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .status { color:var(--muted); font-size:14px; }
+  .status b { color:var(--text); font-weight:600; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); margin-right:7px; vertical-align:1px; }
+  .dot.live { background:var(--error); animation:pulse 1.1s infinite; }
+  .dot.ready { background:var(--accent); }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #meta { margin-top:10px; font-size:12.5px; color:var(--muted); font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #transcript { margin-top:22px; display:flex; flex-direction:column; gap:14px; }
+  .segment { border-left:3px solid var(--line); padding:2px 0 2px 12px; }
+  .time { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; color:var(--muted); }
+  .text { margin-top:2px; }
+  #partial { color:var(--muted); font-style:italic; border-left-color:#3fb95055; }
+  #empty { color:var(--muted); font-size:14px; }
+  #error { margin-top:16px; color:var(--error); font-size:14px; white-space:pre-wrap; }
+  a { color:#58a6ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Local speech-to-text</h1>
+  <p class="sub">Press record, speak, press stop. Nothing leaves this machine.</p>
+
+  <div class="panel">
+    <div class="controls">
+      <button id="record">Record</button>
+      <button id="stop" class="secondary" disabled>Stop</button>
+      <span class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">idle</span></span>
+    </div>
+    <div id="meta">checking server…</div>
+  </div>
+
+  <div id="transcript"><div id="empty">No speech yet.</div></div>
+  <div id="error"></div>
+</main>
+
+<script>
+const recordBtn = document.getElementById("record");
+const stopBtn = document.getElementById("stop");
+const statusText = document.getElementById("statusText");
+const dot = document.getElementById("dot");
+const meta = document.getElementById("meta");
+const transcript = document.getElementById("transcript");
+const empty = document.getElementById("empty");
+const errorBox = document.getElementById("error");
+
+let socket = null;
+let recorder = null;
+let media = null;
+let live = false;          // send chunks while recording?
+const pending = [];        // chunks that arrive before the socket opens
+
+const wsScheme = location.protocol === "https:" ? "wss" : "ws";
+
+function setStatus(text, state) {
+  statusText.textContent = text;
+  dot.className = "dot" + (state ? " " + state : "");
+}
+
+function showError(message) {
+  errorBox.textContent = message;
+}
+
+function stamp(seconds) {
+  const total = Math.max(0, Number(seconds) || 0);
+  const minutes = Math.floor(total / 60);
+  const rest = total - minutes * 60;
+  return String(minutes).padStart(2, "0") + ":" + rest.toFixed(1).padStart(4, "0");
+}
+
+function addSegment(time, text, id) {
+  if (empty) empty.remove();
+  let node = id ? document.getElementById(id) : null;
+  if (!node) {
+    node = document.createElement("div");
+    node.className = "segment";
+    node.innerHTML = '<div class="time"></div><div class="text"></div>';
+    transcript.appendChild(node);
+  }
+  node.querySelector(".time").textContent = time;
+  node.querySelector(".text").textContent = text;
+  return node;
+}
+
+function pickMimeType() {
+  if (!window.MediaRecorder) return null;
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || null;
+}
+
+async function loadInfo() {
+  try {
+    const response = await fetch("/health");
+    const info = await response.json();
+    meta.textContent = `backend=${info.backend} model=${info.model} device=${info.device} offline=${info.offline}`;
+  } catch (error) {
+    meta.textContent = "server not reachable";
+  }
+}
+
+async function start() {
+  showError("");
+  const mimeType = pickMimeType();
+  live = Boolean(mimeType && mimeType.startsWith("audio/webm"));
+  try {
+    media = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+    });
+  } catch (error) {
+    showError("Microphone access failed: " + error.message);
+    return;
+  }
+
+  socket = new WebSocket(`${wsScheme}://${location.host}/ws/transcribe?encoding=webm&language=auto`);
+  socket.binaryType = "arraybuffer";
+  const chunks = [];
+
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === "status") {
+      setStatus("loading " + message.model + "…");
+    } else if (message.type === "ready") {
+      setStatus("listening", "live");
+      meta.textContent = `backend=${message.backend} model=${message.model} device=${message.device}`;
+    } else if (message.type === "partial") {
+      const partial = document.getElementById("partial");
+      const node = addSegment(`${stamp(message.start)} → ${stamp(message.end)}`, message.text);
+      node.id = "partial";
+      if (partial && partial !== node) partial.remove();
+    } else if (message.type === "final") {
+      const partial = document.getElementById("partial");
+      if (partial) partial.remove();
+      addSegment(`${stamp(message.start)} → ${stamp(message.end)}`, message.text);
+    } else if (message.type === "error") {
+      showError(message.message);
+      setStatus("error");
+    } else if (message.type === "done") {
+      setStatus("idle");
+      finish();
+    }
+  };
+  socket.onopen = () => {
+    while (pending.length && socket.readyState === WebSocket.OPEN) socket.send(pending.shift());
+  };
+  socket.onerror = () => {
+    showError("WebSocket error. Is the server running?");
+    setStatus("error");
+    finish();
+  };
+  socket.onclose = () => finish();
+
+  recorder = mimeType ? new MediaRecorder(media, { mimeType }) : new MediaRecorder(media);
+  recorder.ondataavailable = (event) => {
+    if (!event.data || !event.data.size) return;
+    chunks.push(event.data);
+    if (live) {
+      if (socket && socket.readyState === WebSocket.OPEN) socket.send(event.data);
+      else pending.push(event.data);
+    }
+  };
+  recorder.onstop = () => {
+    if (live && socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "stop" }));
+    } else if (socket && socket.readyState === WebSocket.OPEN) {
+      // Browser without webm streaming: send the whole recording, then stop.
+      const blob = new Blob(chunks, { type: mimeType || "audio/mp4" });
+      setStatus("transcribing…");
+      socket.send(blob);
+      socket.send(JSON.stringify({ type: "stop" }));
+    }
+    if (media) media.getTracks().forEach((track) => track.stop());
+    media = null;
+  };
+
+  setStatus("connecting…");
+  if (live) {
+    recorder.start(250);
+  } else {
+    recorder.start();
+    setStatus("recording (sent on stop)");
+  }
+  recordBtn.disabled = true;
+  stopBtn.disabled = false;
+}
+
+function stop() {
+  stopBtn.disabled = true;
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+  if (recorder && recorder.state === "inactive") setStatus("transcribing…");
+  recordBtn.disabled = false;
+}
+
+function finish() {
+  recordBtn.disabled = false;
+  stopBtn.disabled = true;
+  if (socket) {
+    try { socket.close(); } catch (error) { /* already closed */ }
+  }
+  socket = null;
+  recorder = null;
+  streamCleanup();
+}
+
+function streamCleanup() {
+  if (media) media.getTracks().forEach((track) => track.stop());
+  media = null;
+}
+
+recordBtn.addEventListener("click", start);
+stopBtn.addEventListener("click", stop);
+loadInfo();
+</script>
+</body>
+</html>
