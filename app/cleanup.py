@@ -97,12 +97,9 @@ class CleanupError(RuntimeError):
 
 
 def build_cleanup_client(settings: Settings):
-    """Create the cleanup client without loading the model. Fast and optional."""
-    backend = getattr(settings, "cleanup_backend", "s1-mini")
-    if backend != "s1-mini":
-        return None
-    url = getattr(settings, "cleanup_url", "")
-    if not url:
-        return None
-    return S1MiniClient(url, timeout=getattr(settings, "cleanup_timeout", 30.0))
+    """Create the cleanup client without loading the model. Cleanup is compulsory,
+    so this always returns a client (defaults are used when unset)."""
+    url = getattr(settings, "cleanup_url", "") or "http://127.0.0.1:8080"
+    timeout = getattr(settings, "cleanup_timeout", 30.0) or 30.0
+    return S1MiniClient(url, timeout=timeout)
 
