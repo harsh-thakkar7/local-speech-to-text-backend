@@ -1,30 +1,8 @@
 # Local STT
 
-Speech-to-text on your own machine. No account, no API key, no cloud.
-The server speaks the same API as OpenAI (`/v1/audio/transcriptions`), so an
-existing client works by changing only the base URL. It also streams word
-by word over a WebSocket, and ships a simple test page in the browser.
-After the first download the models stay on your disk and it runs offline.
-
-This is the **P2 test backend attachable** service: one stable local HTTP URL
-that a test harness can attach to for dictation, accuracy, and streaming checks.
-[Attach a P2 test backend](#attach-a-p2-test-backend) below has the contract,
-the readiness check, and the browser-proxy pattern.
-
-## Default model
-
-`small` (faster-whisper) is the default. Measured on the same 1,000
-LibriSpeech "clean/test" clips (first 1,000 rows, lower case, punctuation
-removed, numbers expanded):
-
-| Model | Word error rate | Clips failed | Run time for 1,000 clips |
-|---|---|---|---|
-| small (default) | 4.10% | 0 | 2746 s |
-| Canary 180M Flash, as first shipped | 7.50% | 0 | 1867 s |
-| Canary 180M Flash, with repeat-loop fixes | 10.16% | 0 | 2391 s |
-
-small wins. Canary stays in the box as an option:
-`STT_BACKEND=canary STT_MODEL=nvidia/canary-180m-flash`.
+Self-hosted speech-to-text from open-weight models. OpenAI-compatible API, streaming
+WebSocket with voice-activity detection, a browser demo, and two small clients.
+No API keys. After the first download it runs fully offline.
 
 ## 60-second quickstart (Docker)
 
@@ -33,7 +11,7 @@ docker compose up --build
 # then open http://localhost:8000
 ```
 
-The first transcription downloads each model into the `stt-models`
+The first transcription downloads the `small` model (~480 MB) into the `stt-models`
 volume. Progress is printed in the container log: `docker compose logs -f stt`.
 
 Prove it works without a browser:
@@ -55,30 +33,16 @@ inside the container. For GPU on a Mac, build whisper.cpp natively (see
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
-**Run without Docker, macOS with Python 3.11:**
+**Run without Docker** (macOS or Linux):
 
 ```bash
-./install-mac.sh        # makes .venv and installs requirements.txt
-source .venv/bin/activate
-uvicorn app.server:app --host 127.0.0.1 --port 8000   # order 1: the server
-# in a second terminal:
-cd test-project && node server.mjs                    # order 2: the test page
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.server:app --host 0.0.0.0 --port 8000
 ```
 
-Then open the test page at http://localhost:3000 (which proxies to the
-server) or the built-in demo at http://localhost:8000. The first request
-downloads the `small` model (~480 MB) into `./models` and prints progress
-in the server log. Needs Python 3.11 (`brew install python@3.11` on macOS)
-and Node 18+ for the test page. No ffmpeg install is needed: audio is
-decoded by PyAV, which ships with faster-whisper.
-
-Quick check without a browser:
-
-```bash
-curl http://127.0.0.1:8000/health
-curl -F file=@tests/fixtures/hello.wav -F model=whisper-1 \
-  http://127.0.0.1:8000/v1/audio/transcriptions
-```
+Python 3.10+ is enough. No ffmpeg install is needed: audio is decoded by PyAV, which
+ships with faster-whisper.
 
 ## What is in the box
 
@@ -86,52 +50,15 @@ curl -F file=@tests/fixtures/hello.wav -F model=whisper-1 \
 |---|---|
 | OpenAI-compatible API (`/v1/audio/transcriptions`, `/v1/models`, `/health`) | `app/server.py` |
 | Streaming WebSocket with Silero VAD (`/ws/transcribe`) | `app/streaming.py` |
-| Pluggable backends: faster-whisper (default `small`), Canary 180M Flash (option), whisper.cpp | `app/backends/` |
+| Pluggable backends: faster-whisper (default), whisper.cpp | `app/backends/` |
+| Two-step formatter: rules + optional local llama.cpp model | `app/formatter.py` |
+| Hard test: 3 x 1,000 TTS speech samples through STT + formatter | `scripts/hard_test_formatter.py`, `hard_test_results/` |
 | Browser demo (no build step) | `web/index.html`, served at `/` |
 | Python client (standard library only) | `clients/python/stt_client.py` |
 | npm client (`transcribeFile`, `streamTranscribe`) | `clients/npm/` |
 | Docker: CPU + GPU override | `Dockerfile`, `docker-compose*.yml` |
 | Tests: contract, formats, streaming, real recordings | `tests/`, `scripts/check_real_audio.py` |
-| Separate test UI project (record, upload, accuracy score) | `test-project/` (older copy: `examples/voice-notes/`) |
-
-## Attach a P2 test backend
-
-Your P2 harness only needs a base URL. There is no API key to configure and no
-account to create.
-
-| What the harness needs | Where |
-|---|---|
-| Base URL | `http://127.0.0.1:8000` (Docker maps `8000:8000`) |
-| Readiness | `GET /health` → `{"status":"ok",...}` |
-| Transcription | `POST /v1/audio/transcriptions` (multipart `file`) |
-| Model list | `GET /v1/models` (includes the `whisper-1` alias) |
-| Streaming | `ws://127.0.0.1:8000/ws/transcribe` |
-| Errors | OpenAI-shaped `{"error":{"message","type","param","code"}}` |
-
-1. **Start the backend.** `docker compose up --build`, or uvicorn as shown in
-   the quickstart. Wait for `/health` before attaching.
-2. **Attach a client.** Point the OpenAI SDK or one of this repo's clients at the
-   base URL. Hosted model names such as `whisper-1` work unchanged; they map to
-   the configured local model. See [Snippets](#snippets) for copy-paste code.
-3. **Make the test deterministic.** `/health` never loads a model, so the first
-   transcription (or first WebSocket connection) may download and load one.
-   Pin `STT_MODEL`, pre-warm with one request, and use `STT_OFFLINE=1` with a
-   populated `STT_MODEL_DIR` when the test must run without network.
-4. **Attach a browser from another origin.** The backend has **no CORS headers
-   and no authentication**. Call it from your server, or use the same-origin
-   proxy in `test-project/server.mjs`: it listens on `:3000`, forwards `/stt/*`
-   HTTP to the backend's `/v1/*`, proxies `/stt/ws/*` with WebSocket upgrade,
-   and rewrites paths so the browser only talks to its own origin. Point a
-   browser client at `new URL("/stt", location.href)`.
-5. **Keep it local.** Do not expose port 8000 to the public internet. Put an
-   auth layer or reverse proxy in front of it if a test network is not trusted.
-
-Useful limits when writing assertions: uploads over `STT_MAX_UPLOAD_MB`
-(default 100 MB) return 413, undecodable audio returns 400, and a model that
-cannot load returns 503. The Python client uses a 600 s timeout because the
-first request can download a model. Streaming query parameters are
-`encoding=pcm|webm`, `language`, `model`, and `sample_rate`; the socket sends
-`status`, `ready`, `partial`, `final`, `error`, and `done` events.
+| Separate test UI project (record, upload, accuracy score) | `examples/voice-notes/` |
 
 ## API
 
@@ -152,6 +79,16 @@ Multipart form. A hosted-API client only changes its base URL.
 `verbose_json` adds `task` and, when requested, `words`. Extra keys do not break
 OpenAI-style clients, which read `text`.
 
+When the formatter is available, `json` and `verbose_json` also include:
+
+```json
+"formatted": {"type": "list", "items": ["milk", "eggs"], "text": "milk, eggs"}
+```
+
+`text` is always the raw STT text. If the formatter model is not running, fails,
+or returns invalid JSON twice, `formatted` is omitted and `"formatted_skipped": true`
+is returned instead. Plain `text`, `srt` and `vtt` responses are never changed.
+
 Errors use OpenAI's shape: `{"error": {"message": "...", "type": "...", ...}}`.
 Bad audio → 400, unknown format → 400, model cannot load → 503, too large → 413.
 
@@ -159,6 +96,48 @@ Bad audio → 400, unknown format → 400, model cannot load → 503, too large 
 
 Health does not download or load a model. `/v1/models` lists the configured model
 and the `whisper-1` alias.
+
+## Formatter (rules + optional local model)
+
+The formatter runs after transcription. It uses no API key and no external network
+at run time.
+
+1. **Rules** (`app/formatter.py:format_rules`): drop filler words (`um`, `uh`, `er`,
+   `you know`, ...), fix spacing and punctuation, turn spoken numbers, times and
+   "comma" into digits and list separators, apply spoken corrections ("five no wait
+   six" → `6`), and split list items. Example: `bring me groceries one comma two
+   comma three comma one` becomes `type: list` with items `["groceries 1",
+   "groceries 2", "groceries 3", "groceries 1"]`.
+2. **Local model**: a 3B-class instruct model in Q4, served by llama.cpp
+   (tested with `Qwen2.5-3B-Instruct Q4_K_M`; `Llama-3.2-3B-Instruct` in Q4 also
+   works). The output is constrained to this JSON shape with a JSON schema:
+
+```json
+{"type": "list" | "command" | "note", "items": ["..."], "text": "..."}
+```
+
+Invalid JSON or a wrong shape is retried once with the validation error. If the
+model is still not usable, the API skips `formatted` and sets
+`"formatted_skipped": true`; the raw STT `text` still works.
+
+The model is optional at startup: creating the app never loads it, so startup stays
+fast. Point the app at an already running local llama-server:
+
+```bash
+# Once, no API key needed (downloads are only for setup):
+#   Qwen2.5-3B-Instruct GGUF Q4_K_M from Qwen/Qwen2.5-3B-Instruct-GGUF
+llama-server -m qwen2.5-3b-instruct-q4_k_m.gguf \
+  --host 127.0.0.1 --port 8081 -c 8192 -np 4 --no-webui /
+  # optional draft model for speed on CPU:
+  # -md qwen2.5-0.5b-instruct-q4_k_m.gguf --spec-draft-n-max 2
+
+STT_FORMATTER_URL=http://127.0.0.1:8081 uvicorn app.server:app
+```
+
+Or let the app start `llama-server` in the background on the first request (still
+non-blocking startup): set `STT_FORMATTER_MODEL=/path/to/model.gguf` and
+`STT_FORMATTER_AUTOSTART=1`. Set `STT_FORMATTER_URL=` (empty) to disable the
+formatter completely.
 
 ## Snippets
 
@@ -391,7 +370,7 @@ class with `load()` and `_transcribe()` plus a line in `app/backends/__init__.py
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `STT_BACKEND` | `faster-whisper` | `canary` or `whispercpp` also supported |
+| `STT_BACKEND` | `faster-whisper` | or `whispercpp` |
 | `STT_MODEL` | `small` | model name/size |
 | `STT_DEVICE` | `auto` | `auto`, `cpu`, `cuda`, `metal` (metal = whisper.cpp only) |
 | `STT_COMPUTE_TYPE` | `int8` | `int8` for CPU, `float16` for GPU |
@@ -399,9 +378,13 @@ class with `load()` and `_transcribe()` plus a line in `app/backends/__init__.py
 | `STT_LANGUAGE` | empty | force a language, empty = auto detect |
 | `STT_MAX_UPLOAD_MB` | `100` | upload limit |
 | `STT_OFFLINE` | `0` | `1` = use only cached models, never download |
-| `STT_WEB_DIR` | `./web` | directory for the built-in demo page |
 | `WHISPERCPP_BIN` | `whisper-cli` | whisper.cpp binary |
 | `WHISPERCPP_MODEL` | empty | local `ggml-*.bin` path |
+| `STT_FORMATTER_URL` | `http://127.0.0.1:8081` | local llama.cpp server URL; empty = formatter off |
+| `STT_FORMATTER_MODEL` | empty | GGUF path for optional background auto-start |
+| `STT_FORMATTER_BIN` | `llama-server` | llama.cpp server binary |
+| `STT_FORMATTER_AUTOSTART` | `0` | `1` = start `llama-server` in a background thread |
+| `STT_FORMATTER_TIMEOUT` | `30` | per-request model timeout in seconds |
 
 For Docker, put them in a `.env` file next to `docker-compose.yml` (see `.env.example`).
 
@@ -431,6 +414,9 @@ pytest
 - `tests/test_api.py` — endpoint contract: fields, all response formats, timestamps,
   error shapes, model-name fallback.
 - `tests/test_formats.py` — SRT/VTT formatting and timestamp rounding.
+- `tests/test_formatter.py` — rule tests (fillers, numbers, "comma", lists,
+  corrections, types), JSON parsing and retry tests, fallback path, and full API
+  requests with a fake model (raw text kept, `formatted` and `formatted_skipped`).
 - `tests/test_streaming.py` — VAD segmentation, WebSocket partial/final events,
   chunked container decoding.
 - `tests/test_e2e.py` — real model on `tests/fixtures/hello.wav` (1.8 s, generated
@@ -438,24 +424,6 @@ pytest
   cached and cannot be downloaded.
 
 Use another size for the end-to-end test: `STT_E2E_MODEL=small pytest tests/test_e2e.py`.
-
-### Run the 1,000-clip test again
-
-```bash
-# after ./install-mac.sh and source .venv/bin/activate
-pip install datasets pyarrow   # one-off, for the public LibriSpeech set
-HF_HOME=$PWD/models/hf .venv/bin/python scripts/run_batch_test.py \
-  --limit 1000 --backend small --out-dir batch-test/small
-HF_HOME=$PWD/models/hf .venv/bin/python scripts/run_batch_test.py \
-  --limit 1000 --backend canary --out-dir batch-test/canary-fixed
-```
-
-The first run downloads the LibriSpeech "clean/test" set (~7500 s of speech)
-once, then transcribes the same first 1,000 clips through the same backend
-code the server uses. Scoring is the same for both models (lower case,
-punctuation removed, numbers expanded). Results land in each folder as
-`results.json` and `summary.json`; the side-by-side table above is in
-`batch-test/comparison.json` in the full project copy.
 
 ### Check real-world voices
 
@@ -478,6 +446,27 @@ ljspeech.wav (9.7s audio, 2.6s) — LJSpeech single speaker, public domain
   text: Printing, in the only sense with which we are at present concerned …
 german.ogg (4.1s) / spoken German Wikipedia (139.6s)
   language 'de', streaming finals with timestamps
+```
+
+### Hard test: 3,000 speech samples through STT + formatter
+
+`scripts/hard_test_formatter.py` builds 3 runs of 1,000 speech samples from real TTS
+audio, transcribes them with faster-whisper (`base.en`), runs the full formatter
+(rules + Qwen2.5-3B-Instruct Q4_K_M via llama.cpp), and scores each run separately:
+JSON valid, type correct, items exact, order correct, raw text kept, fallback count,
+and average format time. Results are saved to one file per run in
+`hard_test_results/run1.json`, `run2.json`, `run3.json`.
+
+- Run 1: Piper TTS female voices (US + UK accents), mixed speeds.
+- Run 2: Piper TTS male voices (US + UK + non-native accents), mixed speeds + noise.
+- Run 3: fresh unseen voices: Kokoro TTS engine + unseen Piper speakers, quiet + fast.
+
+Audio is synthetic TTS speech (not human recordings); run 2 adds synthetic
+background noise. See the results section below for the measured numbers.
+
+```bash
+# Start the local llama-server first, then:
+.venv/bin/python scripts/hard_test_formatter.py --all --out-dir hard_test_results
 ```
 
 ## Limits and open decisions

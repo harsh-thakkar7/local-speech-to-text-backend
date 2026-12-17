@@ -14,6 +14,8 @@ from . import __version__
 from .audio import AudioError, decode_audio
 from .backends import BackendError, BackendRegistry, TranscriptionBackend
 from .config import Settings
+from .cleanup import CleanupError, CleanupOutcome, S1MiniClient, build_cleanup_client
+from .formatter import SpeechFormatter, build_formatter
 from .streaming import handle_stream
 from .types import to_srt, to_vtt
 from .vad import SileroVAD, VADError, ensure_vad_model
@@ -45,11 +47,17 @@ def create_app(
     settings: Settings | None = None,
     backend_for_model=None,
     vad_factory=None,
+    formatter: SpeechFormatter | None = None,
+    cleanup_client=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     registry = BackendRegistry(settings)
     get_backend = backend_for_model or registry.get
     vad_factory = vad_factory or _default_vad_factory(settings)
+    formatter = formatter or build_formatter(settings)
+    app_formatter = formatter
+    if cleanup_client is None:
+        cleanup_client = build_cleanup_client(settings)
 
     app = FastAPI(
         title="Local speech-to-text",
@@ -58,6 +66,13 @@ def create_app(
     )
     app.state.settings = settings
     app.state.registry = registry
+    app.state.formatter = app_formatter
+    app.state.cleanup_client = cleanup_client
+    manager = getattr(app_formatter, "server_manager", None)
+    if manager is not None:
+        @app.on_event("shutdown")
+        def _stop_formatter_server():
+            manager.stop()
 
     @app.exception_handler(APIError)
     async def api_error_handler(_request, exc: APIError):
@@ -98,9 +113,13 @@ def create_app(
             ],
         }
 
+    from fastapi import Header
+
     @app.post("/v1/audio/transcriptions", response_model=None)
     async def create_transcription(
         file: UploadFile = File(...),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None),
         model: str = Form("whisper-1"),
         language: str | None = Form(None),
         response_format: str = Form("json"),
@@ -110,6 +129,16 @@ def create_app(
             default=[], alias="timestamp_granularities[]"
         ),
     ):
+        # API key check (only enforced when STT_API_KEY is set).
+        if settings.api_key:
+            provided = x_api_key
+            if provided is None and authorization:
+                parts = authorization.split(None, 1)
+                if len(parts) == 2 and parts[0].lower() == "bearer":
+                    provided = parts[1]
+            if provided != settings.api_key:
+                raise APIError(401, "invalid or missing API key", error_type="authentication_error")
+
         response_format = (response_format or "json").strip().lower()
         if response_format not in RESPONSE_FORMATS:
             raise APIError(
@@ -177,9 +206,35 @@ def create_app(
             return Response(to_srt(result.segments), media_type="application/x-subrip")
         if response_format == "vtt":
             return Response(to_vtt(result.segments), media_type="text/vtt")
+
+        started_format = time.perf_counter()
+        outcome = await asyncio.to_thread(app_formatter.format_text, result.text)
+        formatting = (
+            {"formatted": outcome.formatted}
+            if outcome.formatted is not None
+            else {"formatted_skipped": True}
+        )
+
+        # Cleanup step (S1-mini by Superwhisper by default).
+        cleanup = None
+        if getattr(app, "state", None) is not None and getattr(app.state, "cleanup_client", None) is not None:
+            try:
+                cleaned = await asyncio.to_thread(app.state.cleanup_client.complete, result.text)
+                cleanup = {"cleaned": cleaned}
+            except (CleanupError, Exception) as exc:
+                log.warning("cleanup skipped: %s", exc)
+                cleanup = {"cleaned_skipped": True}
+        log.info(
+            "formatted transcript in %.2fs (%s)",
+            time.perf_counter() - started_format,
+            "ok" if outcome.formatted is not None else "skipped",
+        )
+        payload = {**result.as_dict(words=word_timestamps), **formatting}
+        if cleanup is not None:
+            payload.update(cleanup)
         if response_format == "verbose_json":
-            return JSONResponse({"task": "transcribe", **result.as_dict(words=word_timestamps)})
-        return JSONResponse(result.as_dict(words=word_timestamps))
+            return JSONResponse({"task": "transcribe", **payload})
+        return JSONResponse(payload)
 
     @app.websocket("/ws/transcribe")
     async def ws_transcribe(websocket: WebSocket):

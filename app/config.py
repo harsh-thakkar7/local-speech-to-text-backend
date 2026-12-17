@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WHISPER_SIZES = {
     "tiny", "tiny.en", "base", "base.en", "small", "small.en",
     "medium", "medium.en", "large-v1", "large-v2", "large-v3", "large-v3-turbo",
-    "turbo", "distil-small.en", "distil-medium.en", "distil-large-v3",
+        "turbo", "distil-small.en", "distil-medium.en", "distil-large-v3",
 }
 
 # Names that mean the Canary 180M Flash model.
@@ -20,7 +20,6 @@ CANARY_NAMES = {
     "canary", "canary-180m-flash", "nvidia/canary-180m-flash",
     "istupakov/canary-180m-flash-onnx", "nvidia/canary-180m-flash-onnx", "flash",
 }
-
 
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
@@ -38,6 +37,13 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(_env(name) or default)
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class Settings:
     backend: str = "faster-whisper"
@@ -51,6 +57,20 @@ class Settings:
     whispercpp_bin: str = "whisper-cli"
     whispercpp_model: str | None = None
     web_dir: Path = ROOT / "web"
+    # Optional local formatter model (llama.cpp, no API key). Kept for comparison.
+    formatter_url: str = ""
+    formatter_model: str | None = None
+    formatter_bin: str = "llama-server"
+    formatter_autostart: bool = False
+    formatter_timeout: float = 30.0
+    # Simple API key for requests. Empty means no key is required.
+    api_key: str = ""
+    # Cleanup step. Default is S1-mini by Superwhisper (English only).
+    cleanup_backend: str = "s1-mini"
+    cleanup_url: str = "http://127.0.0.1:8080"
+    cleanup_model_path: str | None = None
+    cleanup_autostart: bool = False
+    cleanup_timeout: float = 30.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -67,6 +87,17 @@ class Settings:
             whispercpp_bin=_env("WHISPERCPP_BIN", "whisper-cli"),
             whispercpp_model=_env("WHISPERCPP_MODEL") or None,
             web_dir=Path(_env("STT_WEB_DIR") or ROOT / "web"),
+            formatter_url=_env("STT_FORMATTER_URL", "http://127.0.0.1:8081"),
+            formatter_model=_env("STT_FORMATTER_MODEL") or None,
+            formatter_bin=_env("STT_FORMATTER_BIN", "llama-server"),
+            formatter_autostart=_env_bool("STT_FORMATTER_AUTOSTART", False),
+            formatter_timeout=_env_float("STT_FORMATTER_TIMEOUT", 30.0),
+            api_key=_env("STT_API_KEY"),
+            cleanup_backend=_env("STT_CLEANUP_BACKEND", "s1-mini").lower(),
+            cleanup_url=_env("STT_CLEANUP_URL", "http://127.0.0.1:8080"),
+            cleanup_model_path=_env("STT_CLEANUP_MODEL_PATH") or None,
+            cleanup_autostart=_env_bool("STT_CLEANUP_AUTOSTART", False),
+            cleanup_timeout=_env_float("STT_CLEANUP_TIMEOUT", 30.0),
         )
 
     def with_overrides(self, **kwargs) -> "Settings":
